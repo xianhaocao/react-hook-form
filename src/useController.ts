@@ -70,7 +70,7 @@ export function useController<
         name,
         get(control._defaultValues, name, defaultValue),
       ),
-    [control, name, defaultValue],
+    [name, defaultValue, control._formValues, control._defaultValues, control._options.defaultValues],
   );
 
   const value = useWatch({
@@ -115,7 +115,7 @@ export function useController<
           },
           isTouched: {
             enumerable: true,
-            get: () => !!get(formState.touchedFields, name),
+            get: () => !!get(formState.touchedFields, name) || false,
           },
           isValidating: {
             enumerable: true,

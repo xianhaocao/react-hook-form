@@ -389,10 +389,7 @@ export function useFieldArray<
       }
     }
 
-    control._subjects.state.next({
-      name,
-      values: cloneObject(control._formValues) as TFieldValues,
-    });
+    control._subjects.state.next({ name, type: EVENTS.CHANGE, values: cloneObject(control._formValues) as TFieldValues, });
 
     control._names.focus &&
       iterateFieldsByAction(control._fields, (ref, key: string) => {

@@ -136,6 +136,11 @@ export function createFormControl<
     isObject(_options.defaultValues) || isObject(_options.values)
       ? cloneObject(_options.defaultValues || _options.values) || {}
       : {};
+  const _defaultValues = Object.freeze(
+    isObject(_options.defaultValues) || isObject(_options.values)
+      ? cloneObject(_options.defaultValues || _options.values) || {}
+      : {};
+  let _isTriggering = false;
   let _formValues = _options.shouldUnregister
     ? ({} as TFieldValues)
     : (cloneObject(_defaultValues) as TFieldValues);
@@ -270,6 +275,7 @@ export function createFormControl<
 
       _subjects.state.next({
         name,
+        values: cloneObject(_formValues),
         isDirty: _getDirty(name, values),
         dirtyFields: _formState.dirtyFields,
         errors: _formState.errors,
@@ -734,7 +740,7 @@ export function createFormControl<
     let isFieldValueUpdated = true;
     const field: Field = get(_fields, name);
     const _updateIsFieldValueUpdated = (fieldValue: unknown) => {
-      isFieldValueUpdated =
+      isFieldValueUpdated = 
         Number.isNaN(fieldValue) ||
         (isDateObject(fieldValue) && isNaN(fieldValue.getTime())) ||
         deepEqual(fieldValue, get(_formValues, name, fieldValue));
@@ -743,6 +749,12 @@ export function createFormControl<
     const validationModeAfterSubmit = getValidationModes(
       _options.reValidateMode,
     );
+    const isBlurEvent = event.type === EVENTS.BLUR || event.type === EVENTS.FOCUS_OUT;
+
+    // 修复：当触发验证时跳过blur事件的验证
+    if (isBlurEvent && _isTriggering) {
+      return;
+    }
 
     if (field) {
       let error;
@@ -750,9 +762,7 @@ export function createFormControl<
       const fieldValue = target.type
         ? getFieldValue(field._f)
         : getEventValue(event);
-      const isBlurEvent =
-        event.type === EVENTS.BLUR || event.type === EVENTS.FOCUS_OUT;
-      const shouldSkipValidation =
+      const shouldSkipValidation = 
         (!hasValidation(field._f) &&
           !_options.resolver &&
           !get(_formState.errors, name) &&
@@ -881,51 +891,55 @@ export function createFormControl<
     let isValid;
     let validationResult;
     const fieldNames = convertToArrayPayload(name) as InternalFieldName[];
+    _isTriggering = true;
+    try {
+      if (_options.resolver) {
+        const errors = await executeSchemaAndUpdateState(
+          isUndefined(name) ? name : fieldNames,
+        );
 
-    if (_options.resolver) {
-      const errors = await executeSchemaAndUpdateState(
-        isUndefined(name) ? name : fieldNames,
-      );
+        isValid = isEmptyObject(errors);
+        validationResult = name
+          ? !fieldNames.some((name) => get(errors, name))
+          : isValid;
+      } else if (name) {
+        validationResult = (
+          await Promise.all(
+            fieldNames.map(async (fieldName) => {
+              const field = get(_fields, fieldName);
+              return await executeBuiltInValidation(
+                field && field._f ? { [fieldName]: field } : field,
+              );
+            }),
+          )
+        ).every(Boolean);
+        !(!validationResult && !_formState.isValid) && _setValid();
+      } else {
+        validationResult = isValid = await executeBuiltInValidation(_fields);
+      }
 
-      isValid = isEmptyObject(errors);
-      validationResult = name
-        ? !fieldNames.some((name) => get(errors, name))
-        : isValid;
-    } else if (name) {
-      validationResult = (
-        await Promise.all(
-          fieldNames.map(async (fieldName) => {
-            const field = get(_fields, fieldName);
-            return await executeBuiltInValidation(
-              field && field._f ? { [fieldName]: field } : field,
-            );
-          }),
-        )
-      ).every(Boolean);
-      !(!validationResult && !_formState.isValid) && _setValid();
-    } else {
-      validationResult = isValid = await executeBuiltInValidation(_fields);
+      _subjects.state.next({
+        ...(!isString(name) ||
+        ((_proxyFormState.isValid || _proxySubscribeFormState.isValid) &&
+          isValid !== _formState.isValid)
+          ? {}
+          : { name }),
+        ...(_options.resolver || !name ? { isValid } : {}),
+        errors: _formState.errors,
+      });
+
+      options.shouldFocus &&
+        !validationResult &&
+        iterateFieldsByAction(
+          _fields,
+          _focusInput,
+          name ? fieldNames : _names.mount,
+        );
+
+      return validationResult;
+    } finally {
+      _isTriggering = false;
     }
-
-    _subjects.state.next({
-      ...(!isString(name) ||
-      ((_proxyFormState.isValid || _proxySubscribeFormState.isValid) &&
-        isValid !== _formState.isValid)
-        ? {}
-        : { name }),
-      ...(_options.resolver || !name ? { isValid } : {}),
-      errors: _formState.errors,
-    });
-
-    options.shouldFocus &&
-      !validationResult &&
-      iterateFieldsByAction(
-        _fields,
-        _focusInput,
-        name ? fieldNames : _names.mount,
-      );
-
-    return validationResult;
   };
 
   const getValues: UseFormGetValues<TFieldValues> = (
